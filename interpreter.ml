@@ -662,44 +662,44 @@ let rec find_match (c:code) (str:string) (s:interpreter_state) (o:oracles) (dir:
 (* for this, we need the bytecode of every nullable plus, and the AST of the regex we previously matched *)
 (* so that we can reconstruct exactly the plusses that are defined inside that AST *)
 
-let reconstruct_plus_groups (thread:thread) (ast:regex) (plus_bc:code Array.t) (s:string) (o:oracles) (dir:direction): thread =
-  let capture_list = Regs.divide thread.capture_regs in
-  let look_list = Regs.divide thread.look_regs in
-  let quant_list = Regs.divide thread.quant_regs in
-  (* goes through the regex, if it encounters a nulled +, it calls the null interpreter *)
+
+let reconstruct_plus_groups_loop (capture_l : Regs.regs list)
+    (look_l : Regs.regs list) (quant_l : Regs.regs list) (ast : regex)
+    (plus_bc : code Array.t) (s : string) (o : oracles) (dir : direction) :
+    Regs.regs list * Regs.regs list * Regs.regs list =
   let rec nulled_plus (reg:regex) (capture:Regs.regs ref) (look:Regs.regs ref) (quant:Regs.regs ref): unit =
     match reg with
     | Re_empty | Re_character _ -> ()
     | Re_alt (r1, r2) | Re_con (r1, r2) ->
-       nulled_plus r1 capture look quant;
-       nulled_plus r2 capture look quant
-    | Re_capture (_,r1) -> nulled_plus r1 capture look quant
-    | Re_lookaround (_,_,_) -> ()
+        nulled_plus r1 capture look quant;
+        nulled_plus r2 capture look quant
+    | Re_capture (_, r1) -> nulled_plus r1 capture look quant
+    | Re_lookaround (_, _, _) -> ()
     | Re_anchor _ -> ()
     (* from shallowest to deepest plus: *)
-    | Re_quant (_,qid,_,body) ->
-       begin match (Regs.get_cp !quant qid) with
-       | None -> nulled_plus body capture look quant (* recursive call: an inner + may have been nulled *)
-       | Some start_cp ->         (* the last iteration of the plus was nulling *)
-          let start_clock = int_of_opt (Regs.get_clock !quant qid) in
-          if !debug then Printf.printf ("QID: %d | start_clock: %d\n") qid start_clock;
-          let bytecode = plus_bc.(qid) in
-          let ctx = cp_context start_cp s dir in
-          let inits = (init_state bytecode start_cp !capture !look !quant start_clock ctx) in
-          let subcdn = compile_cdns body in
-          let subtable = build_cdn subcdn start_cp o ctx dir in
-          inits.cdn <- subtable;
-          let result = null_interp bytecode inits o dir in
-          begin match result with
-          | None -> failwith "expected a nullable plus"
-          | Some w ->             (* there's a winning thread when nulling *)
-             (* updating all registers *)
-             capture := w.capture_regs;
-             look := w.look_regs;
-             quant := w.quant_regs;
-          end;
-          nulled_children body subtable start_cp capture look quant
-       end
+    | Re_quant (_, qid, _, body) ->
+        begin match Regs.get_cp !quant qid with
+        | None -> nulled_plus body capture look quant (* recursive call: an inner + may have been nulled *)
+        | Some start_cp ->         (* the last iteration of the plus was nulling *)
+            let start_clock = int_of_opt (Regs.get_clock !quant qid) in
+            if !debug then Printf.printf "QID: %d | start_clock: %d\n" qid start_clock;
+            let bytecode = plus_bc.(qid) in
+            let ctx = cp_context start_cp s dir in
+            let inits = init_state bytecode start_cp !capture !look !quant start_clock ctx in
+            let subcdn = compile_cdns body in
+            let subtable = build_cdn subcdn start_cp o ctx dir in
+            inits.cdn <- subtable;
+            let result = null_interp bytecode inits o dir in
+            begin match result with
+            | None -> failwith "expected a nullable plus"
+            | Some w ->             (* there's a winning thread when nulling *)
+                (* updating all registers *)
+                capture := w.capture_regs;
+                look := w.look_regs;
+                quant := w.quant_regs
+            end;
+            nulled_children body subtable start_cp capture look quant
+        end
   (* goes through the subregex when a plus above was nulled *)
   (* for all its children that got nulled while nulling the parent plus, *)
   (* the CDN table can be shared *)
@@ -713,8 +713,8 @@ let reconstruct_plus_groups (thread:thread) (ast:regex) (plus_bc:code Array.t) (
     | Re_anchor _ -> ()
     | Re_quant (_,qid,_,body) ->
        begin match (Regs.get_cp !quant qid) with
-       | None -> nulled_children body cdnt cp capture look quant
-       | Some start_cp ->
+        | None -> nulled_children body cdnt cp capture look quant
+        | Some start_cp ->
           if (start_cp = cp) then begin
               (* otherwise we don't have to reconstruct, it was nulled in a previous iteration *)
               let start_clock = int_of_opt (Regs.get_clock !quant qid) in
@@ -726,17 +726,17 @@ let reconstruct_plus_groups (thread:thread) (ast:regex) (plus_bc:code Array.t) (
               begin match result with
               | None -> failwith "expected a nullable children plus"
               | Some w ->             (* there's a winning thread when nulling *)
-                 (* updating all registers *)
-                 capture := w.capture_regs;
-                 look := w.look_regs;
-                 quant := w.quant_regs;
+                  (* updating all registers *)
+                  capture := w.capture_regs;
+                  look := w.look_regs;
+                  quant := w.quant_regs
               end;
               nulled_children body cdnt cp capture look quant
             end
-          else ()
-       end
+            else ()
+        end
   in
- 
+
   (* the refs must be named so that the values written by nulled_plus can be *)
   (* read back out and rebuilt into the lists, instead of being discarded *)
   let rec loop (capture_l: Regs.regs list) (look_l: Regs.regs list) (quant_l: Regs.regs list)
@@ -744,16 +744,31 @@ let reconstruct_plus_groups (thread:thread) (ast:regex) (plus_bc:code Array.t) (
     match capture_l, look_l, quant_l with
     | [], [], [] -> ([], [], [])
     | capture :: capture_rest, look :: look_rest, quant :: quant_rest ->
-       let rc = ref capture and rl = ref look and rq = ref quant in
-       nulled_plus ast rc rl rq;
+        let rc = ref capture and rl = ref look and rq = ref quant in
+        nulled_plus ast rc rl rq;
        let (capture_acc, look_acc, quant_acc) = loop capture_rest look_rest quant_rest in
-       (!rc :: capture_acc, !rl :: look_acc, !rq :: quant_acc)
+        (!rc :: capture_acc, !rl :: look_acc, !rq :: quant_acc)
     | _ -> failwith "Lists must have the same length" in
- 
-  let (capture_list, look_list, quant_list) = loop capture_list look_list quant_list in
- 
-  {pc = thread.pc; capture_regs = Regs.combine capture_list; look_regs = Regs.combine look_list; quant_regs = Regs.combine quant_list; exit_allowed = thread.exit_allowed}
 
+  loop capture_l look_l quant_l
+
+let reconstruct_plus_groups (thread : thread) (ast : regex)
+    (plus_bc : code Array.t) (s : string) (o : oracles) (dir : direction) :
+    thread =
+  let capture_list = Regs.divide thread.capture_regs in
+  let look_list = Regs.divide thread.look_regs in
+  let quant_list = Regs.divide thread.quant_regs in
+
+  let capture_list, look_list, quant_list =
+    reconstruct_plus_groups_loop capture_list look_list quant_list ast plus_bc s o dir
+  in
+  {
+    pc = thread.pc;
+    capture_regs = Regs.combine capture_list;
+    look_regs = Regs.combine look_list;
+    quant_regs = Regs.combine quant_list;
+    exit_allowed = thread.exit_allowed;
+  }
 (** * Finds a match in an a bytecode automaton AND reconstructs the corresponding plus groups  *)
 
 (* running the interpreter on some code, with a particular initial interpreter state *)
@@ -930,9 +945,16 @@ let build_capture (cr:compiled_regex) (str:string) (os:oracles): (int Array.t) l
       done;
       let (new_capture_list, new_look_list, new_quant_list) =
         update_regs oracle_res lid !capture_list !look_list !quant_list in
-      capture_list := new_capture_list;
-      look_list := new_look_list;
-      quant_list := new_quant_list;
+
+      let c, l, q =
+        reconstruct_plus_groups_loop
+          new_capture_list new_look_list new_quant_list
+          cr.look_ast.(lid) cr.plus_bc str os Forward
+      in
+      capture_list := c;
+      look_list := l;
+      quant_list := q;
+      
       |_ -> ();
     done;
     (* if !debug then
@@ -949,13 +971,6 @@ let build_capture (cr:compiled_regex) (str:string) (os:oracles): (int Array.t) l
     thread.look_regs <- Regs.combine !look_list;
     thread.quant_regs <- Regs.combine !quant_list;
 
-    for lid = 1 to max_look do
-      let new_thread = reconstruct_plus_groups thread cr.look_ast.(lid) cr.plus_bc str os Forward in
-      thread.capture_regs <- new_thread.capture_regs;
-      thread.look_regs    <- new_thread.look_regs;
-      thread.quant_regs   <- new_thread.quant_regs;
-
-    done;
     let match_capture = filter_reset cr.main_ast (thread.capture_regs) (thread.look_regs) (thread.quant_regs) (-1) in (* filtering old values *)
     if !debug then Printf.printf "filtered regs: %s\n%!" (debug_regs match_capture);
     match_capture

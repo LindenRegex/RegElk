@@ -23,6 +23,8 @@ end = struct
 
 (** * Manual Testing *)
 let my_tests () =
+  (* We can't reconstruct all pluses after building lookarounds because we won't know that the lookaround inside the quantifier was used until we reconstruct it*)
+  (* Lookaround inside quantifier *)
   let raw18 = Raw_lookaround(Lookahead,Raw_quant(Plus,Raw_lookaround(Lookahead,Raw_capture(Raw_empty)))) in
   let str18 = "" in
   ignore(CMP.compare_engines_all raw18 str18);
