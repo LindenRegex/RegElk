@@ -26,6 +26,7 @@ module type REGS =
     val get_clock: regs -> int -> int option
     val print_reg: regs -> int -> string
     val copy: regs -> regs
+    val add_regs : regs -> regs -> unit
     val to_arrays: regs -> int Array.t * int Array.t
     val divide: regs -> regs list
     val combine: regs list -> regs
@@ -92,6 +93,8 @@ module Array_Regs =
     let copy (regs:regs) : regs =
       { a_cp = Array.copy regs.a_cp; a_clk = Array.copy regs.a_clk }
 
+    let add_regs (destination : regs) (source : regs) : unit =
+      Array.iteri (fun k clk -> if clk >= 0 then ignore (set_reg destination k (opt_of_int source.a_cp.(k)) clk)) source.a_clk
     (* O(1) *)
     let to_arrays (regs:regs) : int Array.t * int Array.t =
       (regs.a_cp, regs.a_clk)
@@ -156,6 +159,8 @@ module List_Regs =
     (* O(1) *)
     let copy (regs:regs) : regs =
       { setlist = regs.setlist; size = regs.size }
+    let add_regs (destination : regs) (source : regs) : unit = 
+      destination.setlist <- source.setlist @ destination.setlist
     let divide (regs : regs) : regs list =
       let close acc seg = { setlist = List.rev seg; size = regs.size } :: acc in
       let rec go acc current = function
@@ -258,6 +263,9 @@ module Map_Regs =
     (* O(1) *)
     let copy (regs:regs) : regs =
       { valmap = regs.valmap; size = regs.size }
+
+    let add_regs (destination : regs) (source : regs) : unit =
+      IntMap.iter (fun k (cp, clk) -> ignore (set_reg destination k (opt_of_int cp) clk)) source.valmap
     
     let divide (regs:regs): regs list =
       [regs]

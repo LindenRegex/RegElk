@@ -861,9 +861,6 @@ let rec dfs2 (o:oracle)(pos:int) (state:int) (shared_res:match_result) (oracle_r
   if state = 0 then begin
     if oracle_res.(pos).accept then
       oracle_res.(pos) <- copy_match_result shared_res ;
-      (*Todo: let before_thread = init_thread oracle_res.(pos).capture initlook initquant 
-      let new_thread = reconstruct_plus_groups thread cr.look_ast.(lid) cr.plus_bc str os Forward in
-      oracle_res.(pos).capture <- new_thread.capture_regs; *)
   end;
 
   List.iter (fun (prev_pos, prev_state) ->
@@ -881,31 +878,24 @@ let rec dfs2 (o:oracle)(pos:int) (state:int) (shared_res:match_result) (oracle_r
     ignore(Array_Regs.set_reg res_reg cell.reg None (-1));
   end
 
-let add_arr (regs:Regs.regs) (arr_regs: Array_Regs.regs): unit = 
-  let n = Array.length arr_regs.a_clk in
-  for i =0 to (n-1) do
-    if int_of_opt (Array_Regs.get_clock arr_regs i) <> -1 then
-      ignore(Regs.set_reg regs i (Array_Regs.get_cp arr_regs i) (int_of_opt (Array_Regs.get_clock arr_regs i)));
-  done
-
 (* what is get_cp time complexity? *)
-let rec update_regs (oracle_res:oracle_res) (lid:int) (capture_l: Regs.regs list) (look_l: Regs.regs list) (quant_l: Regs.regs list)
+let rec update_regs_with_look (look_clq: (Regs.regs* Regs.regs* Regs.regs) Array.t ) (lid:int) (capture_l: Regs.regs list) (look_l: Regs.regs list) (quant_l: Regs.regs list)
         : Regs.regs list * Regs.regs list * Regs.regs list =
   match capture_l, look_l, quant_l with
   | [], [], [] -> ([], [], [])
   | capture :: capture_rest, look :: look_rest, quant :: quant_rest when Regs.get_cp look lid <> None->
     let cp = Option.get (Regs.get_cp look lid) in
-    let rc = ref capture and rl = ref look and rq = ref quant in
-    add_arr !rc oracle_res.(cp).capture;
-    add_arr !rl oracle_res.(cp).lookaround;
-    add_arr !rq oracle_res.(cp).quantifier;
+    let new_c, new_l, new_q = look_clq.(cp) in
+    Regs.add_regs capture new_c;
+    Regs.add_regs look new_l;
+    Regs.add_regs quant new_q;
     let (capture_acc, look_acc, quant_acc) =
-      update_regs oracle_res lid capture_rest look_rest quant_rest in
-    (!rc :: capture_acc, !rl :: look_acc, !rq :: quant_acc)
+      update_regs_with_look look_clq lid capture_rest look_rest quant_rest in
+    (capture :: capture_acc, look :: look_acc, quant :: quant_acc)
 
   | capture :: capture_rest, look :: look_rest, quant :: quant_rest ->
     let (capture_acc, look_acc, quant_acc) =
-      update_regs oracle_res lid capture_rest look_rest quant_rest in
+      update_regs_with_look look_clq lid capture_rest look_rest quant_rest in
     (capture :: capture_acc, look :: look_acc, quant :: quant_acc)
   | _ -> failwith "Lists must have the same length"
 (* returns the register array if there is a match *)
@@ -943,29 +933,25 @@ let build_capture (cr:compiled_regex) (str:string) (os:oracles): (int Array.t) l
         (* only check the accept which exit allowed is true *)
         dfs2 os.(lid) i (2*m - 2) shared_res oracle_res ((n+1)*(m*2));
       done;
-      let (new_capture_list, new_look_list, new_quant_list) =
-        update_regs oracle_res lid !capture_list !look_list !quant_list in
 
-      let c, l, q =
-        reconstruct_plus_groups_loop
-          new_capture_list new_look_list new_quant_list
-          cr.look_ast.(lid) cr.plus_bc str os Forward
-      in
-      capture_list := c;
-      look_list := l;
-      quant_list := q;
+      let look_clq = Array.make (Array.length oracle_res) (Regs.init_regs 0,Regs.init_regs 0,Regs.init_regs 0) in
+      for i = 0 to Array.length oracle_res - 1 do
+        let (cap_new, look_new, quant_new) = convert_to_regs (module Regs) oracle_res.(i) in
+        (* change construct_plus to return one and get one no need for lists here *)
+        let c, l, q = reconstruct_plus_groups_loop [cap_new] [look_new] [quant_new]
+          cr.look_ast.(lid) cr.plus_bc str os Forward in
+        look_clq.(i) <- (List.hd c,List.hd l,List.hd q);
+      done;
+
+      let (new_capture_list, new_look_list, new_quant_list) =
+        update_regs_with_look look_clq lid !capture_list !look_list !quant_list in
+
+      capture_list := new_capture_list;
+      look_list := new_look_list;
+      quant_list := new_quant_list;
       
       |_ -> ();
     done;
-    (* if !debug then
-      begin
-        Printf.printf "regs: %s\n%!" (Regs.to_string !capture);
-        let (prefilter,preclocks) = Regs.to_arrays(!capture) in
-        let (_,quantclocks) = Regs.to_arrays(!quant) in
-        Printf.printf "pre-filtering regs: %s\n%!" (debug_regs [prefilter]);
-        Printf.printf "pre-filtering clocks: %s\n%!" (debug_regs [preclocks]);
-        Printf.printf "pre-filtering quant clocks: %s\n%!" (debug_regs [quantclocks]);
-    end; *)
     
     thread.capture_regs <- Regs.combine !capture_list;
     thread.look_regs <- Regs.combine !look_list;

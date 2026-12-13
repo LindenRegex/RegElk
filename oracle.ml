@@ -113,6 +113,22 @@ let rec init_oracle_res (res:oracle_res) (cp_list: int option list) (capture_cnt
     res.(cp) <- create_match_result capture_cnt look_cnt quant_cnt;
     init_oracle_res res tl capture_cnt look_cnt quant_cnt
 
+let convert_to_regs (module R : REGS) (match_result : match_result) :
+    R.regs * R.regs * R.regs =
+  if not match_result.accept then (R.init_regs 0, R.init_regs 0, R.init_regs 0)
+  else
+    let copy_regs (source : Array_Regs.regs) : R.regs =
+      let regs = R.init_regs (Array.length source.a_cp) in
+      Array.iteri
+        (fun k clk ->
+          if clk >= 0 then
+            ignore (R.set_reg regs k (opt_of_int source.a_cp.(k)) clk))
+        source.a_clk;
+      regs
+    in
+    ( copy_regs match_result.capture,
+      copy_regs match_result.lookaround,
+      copy_regs match_result.quantifier )
 let print_oracles (o:oracles) : string =
   let format_oracle (idx:int) (oracle:oracle) : string =
     let format_rows (format_cell:int -> cell -> string * int) =
