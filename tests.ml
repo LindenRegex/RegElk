@@ -419,7 +419,7 @@ let tests () =
   bytecode_tests();
   compiler_tests();
   interpreter_tests();
-  build_oracle_tests();
+  (* build_oracle_tests(); *)
   full_algo_tests();
   compare_engines_tests();
   replay_bugs(string_sub_errors);

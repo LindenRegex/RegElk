@@ -525,7 +525,7 @@ let null_interp (c:code) (s:interpreter_state) (o:oracles) (dir:direction): thre
 let next_state cur_state next_state=
     next_state * 2 + cur_state mod 2
 
-let rec dfs (c:code) (str:string) (s:int) (cp:int) (o:oracle) (os:oracles) (dir:direction) (cdns:cdns) (cdnt:cdn_table): int*int =
+let rec dfs (c:code) (str:string) (s:int) (cp:int) (o:oracle) (os:oracles) (dir:direction) (cdn_tables:cdn_table array): int*int =
   if o.(cp).(s).visited then
     (cp, s)
   else begin
@@ -536,13 +536,10 @@ let rec dfs (c:code) (str:string) (s:int) (cp:int) (o:oracle) (os:oracles) (dir:
       | Consume ce ->
         (match context.nextchar with
         | Some _ when is_accepted context.nextchar ce -> begin
-          (* Todo:  fix the position for directin and also update context *)
-          (* Todo: should update cdn table here after each character but not sure what to do in backtracking*)
-          let new_context = cp_context (incr_cp cp dir) str dir in
-          let cdnt = build_cdn cdns (incr_cp cp dir) os new_context dir in
+          let next_cp = incr_cp cp dir in
           match s mod 2 with
-          | 1   -> dfs c str (s+1) (incr_cp cp dir) o os dir cdns cdnt
-          | 0|_ -> dfs c str (s+2) (incr_cp cp dir) o os dir cdns cdnt
+          | 1   -> dfs c str (s+1) next_cp o os dir cdn_tables
+          | 0|_ -> dfs c str (s+2) next_cp o os dir cdn_tables
           end;
         | _ -> (cp, s)
         )
@@ -551,28 +548,28 @@ let rec dfs (c:code) (str:string) (s:int) (cp:int) (o:oracle) (os:oracles) (dir:
         (cp, s)
       | Jmp x ->
         let x = next_state s x in
-        dfs c str x cp o os dir cdns cdnt
+        dfs c str x cp o os dir cdn_tables
       | Fork (x,y) ->
         let x = next_state s x in
         let y = next_state s y in
-        let res1 = dfs c str x cp o os dir cdns cdnt in
+        let res1 = dfs c str x cp o os dir cdn_tables in
         if o.(res1|>fst).(res1|>snd).holds then res1
-        else dfs c str y cp o os dir cdns cdnt   
+        else dfs c str y cp o os dir cdn_tables   
       | SetRegisterToCP r ->
         (* Add clock here ! *)
-        let res = dfs c str (s+2) cp o os dir cdns cdnt in
+        let res = dfs c str (s+2) cp o os dir cdn_tables in
         update_cell o cp s (cp, s+2) o.(res|>fst).(res|>snd).holds cp r Capture;
         (cp, s)
       | SetQuantToClock (q,b) ->
         (* saving the current cp if we are nulling a + *)
         let ocp = if b then ( cp) else -1 in
-        let res = dfs c str (s+2) cp o os dir cdns cdnt in
+        let res = dfs c str (s+2) cp o os dir cdn_tables in
         update_cell o cp s (cp, s+2) o.(res|>fst).(res|>snd).holds ocp q Quantifier;
         (cp,s)
       | CheckOracle l ->
         if (get_oracle os cp l)
         then begin
-            let res = dfs c str (s+2) cp o os dir cdns cdnt in
+            let res = dfs c str (s+2) cp o os dir cdn_tables in
             update_cell o cp s (cp, s+2) o.(res|>fst).(res|>snd).holds cp l Lookaround;
             (cp, s)
           end
@@ -582,30 +579,30 @@ let rec dfs (c:code) (str:string) (s:int) (cp:int) (o:oracle) (os:oracles) (dir:
         if (get_oracle os cp l)
         then (cp, s)   (* killing the thread *)
         else begin
-            let res = dfs c str (s+2) cp o os dir cdns cdnt in
+            let res = dfs c str (s+2) cp o os dir cdn_tables in
             update_cell o cp s (cp, s+2) o.(res|>fst).(res|>snd).holds cp l Lookaround;
             (cp, s)
           end
       | CheckNullable qid ->
-        if (cdn_get cdnt qid)
-        then dfs c str (s+2) cp o os dir cdns cdnt
+        if (cdn_get cdn_tables.(cp) qid)
+        then dfs c str (s+2) cp o os dir cdn_tables
         else (cp, s)  (* killing the thread *)
       | AnchorAssertion a ->
         if (is_satisfied a context dir)
-        then dfs c str (s+2) cp o os dir cdns cdnt   (* keeping the thread alive *)
+        then dfs c str (s+2) cp o os dir cdn_tables   (* keeping the thread alive *)
         else (cp, s)  (* killing the thread *)
       | BeginLoop -> begin
         match s mod 2 with
-        |1 -> dfs c str (s+2) cp o os dir cdns cdnt
-        |0|_ -> dfs c str (s+3) cp o os dir cdns cdnt
+        |1 -> dfs c str (s+2) cp o os dir cdn_tables
+        |0|_ -> dfs c str (s+3) cp o os dir cdn_tables
         end
       | EndLoop -> begin
         match s mod 2 with
         |1-> (cp, s)
-        |0|_ -> dfs c str (s+2) cp o os dir cdns cdnt
+        |0|_ -> dfs c str (s+2) cp o os dir cdn_tables
         end
-      | _ -> dfs c str (s+2) cp o os dir cdns cdnt
-    (* dfs c str s pos o dir cdn *)
+      | _ -> dfs c str (s+2) cp o os dir cdn_tables
+    (* dfs c str s pos o dir cdn_tables *)
       in
       let res_cell = o.(result|>fst).(result|>snd) in
       update_cell o cp s result res_cell.holds res_cell.cp res_cell.reg res_cell.regtype;
@@ -827,11 +824,13 @@ let build_oracle (cr:compiled_regex) (str:string): oracles =
     if !verbose then Printf.printf "%s\n" (print_cdns lookcdn);
     (* no need to call find_match_plus, we don't care about any capture groups *)
     (* inside lookarounds in the oracle building phase *)
-    (* Todo: precompute cdn so we dont need to calculate every time *)
-    for  i=0 to (String.length str) do 
-      let initctx = cp_context i str direction in
-      let cdnt = build_cdn lookcdn i os initctx direction in
-      ignore(dfs bytecode str 0 i os.(lid) os direction lookcdn cdnt);
+    let cdn_tables =
+      Array.init (String.length str + 1) (fun i ->
+        let initctx = cp_context i str direction in
+        build_cdn lookcdn i os initctx direction)
+    in
+    for i=0 to (String.length str) do
+      ignore(dfs bytecode str 0 i os.(lid) os direction cdn_tables);
     done;
   done;
   Printf.printf "%s\n" (print_oracles os);
