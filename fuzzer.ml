@@ -55,7 +55,7 @@ let random_counted_quant () : counted_quantifier =
 
 let random_look () : lookaround =
   (* Todo: fix this back to lookbehinds 4 *)
-  match (Random.int 2) with
+  match (Random.int 4) with
   | 0 -> Lookahead
   | 1 -> NegLookahead
   | 2 -> Lookbehind
