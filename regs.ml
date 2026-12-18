@@ -137,7 +137,7 @@ module List_Regs =
       let rec get_rec (l:(int*int*int) list) : int option =
         match l with
         | [] -> None
-        | (kl,cp,clk)::l' ->
+        | (kl,cp,_)::l' ->
            if (kl = k) then opt_of_int cp
            else get_rec l' in
       get_rec regs.setlist
@@ -147,7 +147,7 @@ module List_Regs =
       let rec get_rec (l:(int*int*int) list) : int option =
         match l with
         | [] -> None
-        | (kl,cp,clk)::l' ->
+        | (kl,_,clk)::l' ->
            if (kl = k) then opt_of_int clk
            else get_rec l' in
       get_rec regs.setlist
@@ -248,13 +248,13 @@ module Map_Regs =
     let get_cp (regs:regs) (k:int) : int option =
       match (IntMap.find_opt k regs.valmap) with
       | None -> None
-      | Some (cp,clk) -> opt_of_int cp
+      | Some (cp,_) -> opt_of_int cp
 
     (* O(log r) *)
     let get_clock (regs:regs) (k:int) : int option =
       match (IntMap.find_opt k regs.valmap) with
       | None -> None
-      | Some (cp,clk) -> opt_of_int clk
+      | Some (_,clk) -> opt_of_int clk
 
     let print_reg (regs:regs) (k:int) : string =
       Printf.sprintf "%d: %d | %d" k

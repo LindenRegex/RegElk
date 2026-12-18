@@ -91,8 +91,8 @@ let rec compile_cdnf (r:regex) : cdn_formula =
      else if nul = CINullable then CDN_true   (* you can consume the empty string with your min repetitions *)
      else if (quant.max = None && quant.greedy && nul = CDNullable) then CDN_quant qid (* CDN + *)
      else compile_cdnf r1       (* otherwise compute the formula for the body. *)
-  | Re_capture (cid, r1) -> compile_cdnf r1
-  | Re_lookaround (lid, look, r1) ->
+  | Re_capture (_, r1) -> compile_cdnf r1
+  | Re_lookaround (lid, look, _) ->
      begin match look with
      | Lookahead | Lookbehind -> CDN_look lid
      | NegLookahead | NegLookbehind -> CDN_neglook lid

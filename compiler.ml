@@ -153,7 +153,7 @@ let rec compile (r:regex) (fresh:label) (ctype:comp_type): instruction treelist 
   | Re_capture (cid, r1) ->
      let (l1, f1) = compile r1 (fresh+1) ctype in
      (Leaf [SetRegisterToCP (start_reg cid)] @@ l1 @@ Leaf [SetRegisterToCP (end_reg cid)], f1+1)
-  | Re_lookaround (lookid, looktype, r1) ->
+  | Re_lookaround (lookid, looktype, _) ->
      (* does not compile the lookarounds it depends on, only the current expression *)
      begin match looktype with
      | Lookahead | Lookbehind -> (Leaf [CheckOracle lookid], fresh+1)

@@ -358,7 +358,7 @@ let rec remove_capture (r:regex) : regex =
   (* when it's None, it means we don't have to remember the last iteration in a memory *)
   (* this would be useful in the first stage, or when the body has no capture group, *)
   (* or for the lazy star at the beginning *)
-  | Re_capture (cid, r1) -> remove_capture r1 (* removing the group entirely *)
+  | Re_capture (_, r1) -> remove_capture r1 (* removing the group entirely *)
   | Re_lookaround (lid, look, r1) -> Re_lookaround (lid, look, remove_capture r1)
 
 
@@ -396,7 +396,7 @@ let rec get_quantifier (r:regex) (qid:quantid) : (regex * counted_quantifier) op
      end
   | Re_lookaround (_, _, r1) | Re_capture (_, r1) ->
      get_quantifier r1 qid
-  | Re_quant (nul,id,quant,r1) ->
+  | Re_quant (_,id,quant,r1) ->
      if (id = qid) then Some (r1, quant)
      else get_quantifier r1 qid
 
@@ -411,7 +411,7 @@ let rec max_lookaround (r:regex) : lookid =
   | Re_empty | Re_character _ | Re_anchor _ -> 0
   | Re_alt (r1, r2) | Re_con (r1, r2) -> max (max_lookaround r1) (max_lookaround r2)
   | Re_quant (_, _,_,r1) | Re_capture (_,r1) -> max_lookaround r1
-  | Re_lookaround (lid, look, r1) -> max lid (max_lookaround r1)
+  | Re_lookaround (lid, _, r1) -> max lid (max_lookaround r1)
 
 (* maximum capture group *)
 let rec max_group (r:regex) : capture =

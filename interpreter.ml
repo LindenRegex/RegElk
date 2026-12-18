@@ -305,7 +305,7 @@ let rec filter_capture (r:regex) (cap_regs:int Array.t) (cap_clocks: int Array.t
                       filter_capture r2 cap_regs cap_clocks look_clocks quant_clocks maxclock
   | Re_con (r1,r2) -> filter_capture r1 cap_regs cap_clocks look_clocks quant_clocks maxclock;
                       filter_capture r2 cap_regs cap_clocks look_clocks quant_clocks maxclock
-  | Re_quant (nul, qid, quant, r1) ->
+  | Re_quant (_, qid, _, r1) ->
      let quant_val = quant_clocks.(qid) in (* the last time we went in *)
      if (quant_val < maxclock) then
        (* the last repetition of the inner quantifier happened before the last repetition of the outer one *)
@@ -321,7 +321,7 @@ let rec filter_capture (r:regex) (cap_regs:int Array.t) (cap_clocks: int Array.t
          then begin cap_regs.(start_reg cid) <- -1; filter_all r1 cap_regs end
          else filter_capture r1 cap_regs cap_clocks look_clocks quant_clocks maxclock
        end
-  | Re_lookaround (lid, l, r1) ->
+  | Re_lookaround (lid, _, r1) ->
      let look_val = look_clocks.(lid) in (* the last time we needed the lookaround to hold *)
      if (look_val < 0) then
        filter_all r1 cap_regs (* we didn't need the lookaround: clear everything inside *)
@@ -337,33 +337,34 @@ and filter_all (r:regex) (regs:int Array.t) : unit = (* clearing all capture gro
   | Re_empty | Re_character _ | Re_anchor _ -> ()
   | Re_alt (r1,r2) -> filter_all r1 regs; filter_all r2 regs
   | Re_con (r1,r2) -> filter_all r1 regs; filter_all r2 regs
-  | Re_quant (nul, qid, quant, r1) ->
+  | Re_quant (_, _, _, r1) ->
      filter_all r1 regs
   | Re_capture (cid, r1) ->
      regs.(start_reg cid) <- -1; filter_all r1 regs
-  | Re_lookaround (lid, l, r1) -> filter_all r1 regs
+  | Re_lookaround (_, _, r1) -> filter_all r1 regs
 
 (* we transform the registers to an Array with constant-time access and insertion when filtering *)
 let filter_reset (r:regex) (capture:Regs.regs) (look:Regs.regs) (quant:Regs.regs) (maxclock:int) : int Array.t list =
-  let rec loop acc  =
-    (* gets the last match if it's list_reg *)
+  if Regs.name <> "ListRegs" then begin
     let (cap_regs, cap_clocks) = Regs.to_arrays capture in
     let (_, look_clocks) = Regs.to_arrays look in
     let (_, quant_clocks) = Regs.to_arrays quant in
-
-    if Regs.name <> "ListRegs" then begin
-      filter_capture r cap_regs cap_clocks look_clocks quant_clocks maxclock;
-      (Array.copy cap_regs)::acc
-    end
-    (* should also handle the case of the last null r match here:*)
-    else if cap_regs.(0) <> -1 then begin
-      filter_capture r cap_regs cap_clocks look_clocks quant_clocks maxclock;
-      loop ((Array.copy cap_regs)::acc)
-    end
-    else
-      acc
-  in
-  loop []
+    filter_capture r cap_regs cap_clocks look_clocks quant_clocks maxclock;
+    [Array.copy cap_regs]
+  end else
+    let rec loop acc =
+      (* gets the last match if it's list_reg *)
+      let (cap_regs, cap_clocks) = Regs.to_arrays capture in
+      let (_, look_clocks) = Regs.to_arrays look in
+      let (_, quant_clocks) = Regs.to_arrays quant in
+      (* should also handle the case of the last null r match here: *)
+      if cap_regs.(0) <> -1 then begin
+        filter_capture r cap_regs cap_clocks look_clocks quant_clocks maxclock;
+        loop ((Array.copy cap_regs)::acc)
+      end else
+        acc
+    in
+    loop []
 
 
 (** * Interpreter  *)
@@ -515,7 +516,7 @@ let null_interp (c:code) (s:interpreter_state) (o:oracles) (dir:direction): thre
 let next_state cur_state next_state=
     next_state * 2 + cur_state mod 2
 
-let rec dfs (c:code) (str:string) (s:int) (cp:int) (o:oracle) (os:oracles) (dir:direction) (cdn_tables:cdn_table array): int*int =
+let rec dfs_build_oracle (c:code) (str:string) (s:int) (cp:int) (o:oracle) (os:oracles) (dir:direction) (cdn_tables:cdn_table array): int*int =
   if o.(cp).(s).visited then
     (cp, s)
   else begin
@@ -528,8 +529,8 @@ let rec dfs (c:code) (str:string) (s:int) (cp:int) (o:oracle) (os:oracles) (dir:
         | Some _ when is_accepted context.nextchar ce -> begin
           let next_cp = incr_cp cp dir in
           match s mod 2 with
-          | 1   -> dfs c str (s+1) next_cp o os dir cdn_tables
-          | 0|_ -> dfs c str (s+2) next_cp o os dir cdn_tables
+          | 1   -> dfs_build_oracle c str (s+1) next_cp o os dir cdn_tables
+          | 0|_ -> dfs_build_oracle c str (s+2) next_cp o os dir cdn_tables
           end;
         | _ -> (cp, s)
         )
@@ -538,28 +539,28 @@ let rec dfs (c:code) (str:string) (s:int) (cp:int) (o:oracle) (os:oracles) (dir:
         (cp, s)
       | Jmp x ->
         let x = next_state s x in
-        dfs c str x cp o os dir cdn_tables
+        dfs_build_oracle c str x cp o os dir cdn_tables
       | Fork (x,y) ->
         let x = next_state s x in
         let y = next_state s y in
-        let res1 = dfs c str x cp o os dir cdn_tables in
+        let res1 = dfs_build_oracle c str x cp o os dir cdn_tables in
         if o.(res1|>fst).(res1|>snd).holds then res1
-        else dfs c str y cp o os dir cdn_tables   
+        else dfs_build_oracle c str y cp o os dir cdn_tables   
       | SetRegisterToCP r ->
         (* Add clock here ! *)
-        let res = dfs c str (s+2) cp o os dir cdn_tables in
+        let res = dfs_build_oracle c str (s+2) cp o os dir cdn_tables in
         update_cell o cp s (cp, s+2) o.(res|>fst).(res|>snd).holds cp r Capture;
         (cp, s)
       | SetQuantToClock (q,b) ->
         (* saving the current cp if we are nulling a + *)
         let ocp = if b then ( cp) else -1 in
-        let res = dfs c str (s+2) cp o os dir cdn_tables in
+        let res = dfs_build_oracle c str (s+2) cp o os dir cdn_tables in
         update_cell o cp s (cp, s+2) o.(res|>fst).(res|>snd).holds ocp q Quantifier;
         (cp,s)
       | CheckOracle l ->
         if (get_oracle os cp l)
         then begin
-            let res = dfs c str (s+2) cp o os dir cdn_tables in
+            let res = dfs_build_oracle c str (s+2) cp o os dir cdn_tables in
             update_cell o cp s (cp, s+2) o.(res|>fst).(res|>snd).holds cp l Lookaround;
             (cp, s)
           end
@@ -569,29 +570,29 @@ let rec dfs (c:code) (str:string) (s:int) (cp:int) (o:oracle) (os:oracles) (dir:
         if (get_oracle os cp l)
         then (cp, s)   (* killing the thread *)
         else begin
-            let res = dfs c str (s+2) cp o os dir cdn_tables in
+            let res = dfs_build_oracle c str (s+2) cp o os dir cdn_tables in
             update_cell o cp s (cp, s+2) o.(res|>fst).(res|>snd).holds cp l Lookaround;
             (cp, s)
           end
       | CheckNullable qid ->
         if (cdn_get cdn_tables.(cp) qid)
-        then dfs c str (s+2) cp o os dir cdn_tables
+        then dfs_build_oracle c str (s+2) cp o os dir cdn_tables
         else (cp, s)  (* killing the thread *)
       | AnchorAssertion a ->
         if (is_satisfied a context dir)
-        then dfs c str (s+2) cp o os dir cdn_tables   (* keeping the thread alive *)
+        then dfs_build_oracle c str (s+2) cp o os dir cdn_tables   (* keeping the thread alive *)
         else (cp, s)  (* killing the thread *)
       | BeginLoop -> begin
         match s mod 2 with
-        |1 -> dfs c str (s+2) cp o os dir cdn_tables
-        |0|_ -> dfs c str (s+3) cp o os dir cdn_tables
+        |1 -> dfs_build_oracle c str (s+2) cp o os dir cdn_tables
+        |0|_ -> dfs_build_oracle c str (s+3) cp o os dir cdn_tables
         end
       | EndLoop -> begin
         match s mod 2 with
         |1-> (cp, s)
-        |0|_ -> dfs c str (s+2) cp o os dir cdn_tables
+        |0|_ -> dfs_build_oracle c str (s+2) cp o os dir cdn_tables
         end
-      | _ -> dfs c str (s+2) cp o os dir cdn_tables
+      | _ -> dfs_build_oracle c str (s+2) cp o os dir cdn_tables
     (* dfs c str s pos o dir cdn_tables *)
       in
       let res_cell = o.(result|>fst).(result|>snd) in
@@ -817,7 +818,7 @@ let build_oracle (cr:compiled_regex) (str:string): oracles =
         build_cdn lookcdn i os initctx direction)
     in
     for i=0 to (String.length str) do
-      ignore(dfs bytecode str 0 i os.(lid) os direction cdn_tables);
+      ignore(dfs_build_oracle bytecode str 0 i os.(lid) os direction cdn_tables);
     done;
   done;
   Printf.printf "%s\n" (print_oracles os); flush stdout;
@@ -837,7 +838,7 @@ let set_shared_res (cell: cell) (shared_res: match_result) (clock:int) : bool =
   end
   else false
 (** * Finding the main match and reconstructing lookaround capture groups  *)
-let rec dfs2 (o:oracle)(pos:int) (state:int) (shared_res:match_result) (oracle_res: oracle_res) (clock:int):unit = 
+let rec dfs_rebuild_oracle (o:oracle)(pos:int) (state:int) (shared_res:match_result) (oracle_res: oracle_res) (clock:int):unit = 
   (* this is a tree so no need for visited check *)
   let cell = o.(pos).(state) in
   let modified = set_shared_res cell shared_res clock in
@@ -847,7 +848,7 @@ let rec dfs2 (o:oracle)(pos:int) (state:int) (shared_res:match_result) (oracle_r
   end;
 
   List.iter (fun (prev_pos, prev_state) ->
-    dfs2 o prev_pos prev_state shared_res oracle_res (clock-1)
+    dfs_rebuild_oracle o prev_pos prev_state shared_res oracle_res (clock-1)
   ) cell.prev_states;
 
   if modified then begin
@@ -913,7 +914,7 @@ let build_capture (cr:compiled_regex) (str:string) (os:oracles): (int Array.t) l
         let m = Array.length cr.look_bc.(lid) in
         for i=0 to n do (* start dfs from accepting state only check the one exit_allowed=true*)
           let shared_res = create_match_result (2*max_cap+2) (max_look+1) (max_quant+1) in
-          dfs2 os.(lid) i (2*m - 2) shared_res oracle_res ((n+1)*(m*2));
+          dfs_rebuild_oracle os.(lid) i (2*m - 2) shared_res oracle_res ((n+1)*(m*2));
         done;
 
         let look_clq_regs = Array.make (Array.length oracle_res) (Regs.init_regs 0,Regs.init_regs 0,Regs.init_regs 0) in
