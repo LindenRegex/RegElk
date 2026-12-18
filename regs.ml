@@ -27,7 +27,7 @@ module type REGS =
     val print_reg: regs -> int -> string
     val copy: regs -> regs
     val add_regs : regs -> regs -> unit
-    val to_arrays: regs -> int Array.t * int Array.t
+    val to_arrays: regs -> int Array.t * int Array.t (* Returns the last match info*)
     val divide: regs -> regs list
     val combine: regs list -> regs
     val to_string: regs -> string (* for debugging purposes *)

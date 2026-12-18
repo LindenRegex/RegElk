@@ -34,8 +34,8 @@ module Interpreter (Regs:REGS) : INTERP = struct
 
 (** * Direction  *)
 (* In our algorithm, the interpreter can traverse the string in a forward way or in a backward way *)
-(* Backward is used when building the oracle for lookaheads *)
-(* Or when building capture groups for lookbehinds *)
+(* Backward is used when building the oracle for lookbehinds *)
+(* Or when building capture groups for lookaheads *)
 
 let print_direction (d:direction) : string =
   match d with
@@ -299,8 +299,6 @@ let print_result (r:regex) (str:string) (c:(int Array.t) list) : string =
 
 (* modifies regs in-place *)
 let rec filter_capture (r:regex) (cap_regs:int Array.t) (cap_clocks: int Array.t) (look_clocks:int Array.t) (quant_clocks:int Array.t) (maxclock:int) : unit =
-  (* Printf.printf "%s\n" (print_regex r) ;
-  flush stdout; *)
   match r with
   | Re_empty | Re_character _ | Re_anchor _ -> ()
   | Re_alt (r1,r2) -> filter_capture r1 cap_regs cap_clocks look_clocks quant_clocks maxclock;
@@ -347,20 +345,12 @@ and filter_all (r:regex) (regs:int Array.t) : unit = (* clearing all capture gro
 
 (* we transform the registers to an Array with constant-time access and insertion when filtering *)
 let filter_reset (r:regex) (capture:Regs.regs) (look:Regs.regs) (quant:Regs.regs) (maxclock:int) : int Array.t list =
-  (* let capture = Regs.sort_by_clk capture in
-  let look = Regs.sort_by_clk look in
-  let quant = Regs.sort_by_clk quant in *)
   let rec loop acc  =
-    (* Printf.printf "capture before to_arrays: %s\n%!" (Regs.to_string capture);
-    Printf.printf "look_cl before to_arrays: %s\n%!" (Regs.to_string look);
-    Printf.printf "quantss before to_arrays: %s\n%!" (Regs.to_string quant); *)
+    (* gets the last match if it's list_reg *)
     let (cap_regs, cap_clocks) = Regs.to_arrays capture in
     let (_, look_clocks) = Regs.to_arrays look in
     let (_, quant_clocks) = Regs.to_arrays quant in
-    (* Printf.printf "capture after to_arrays: %s\n%!" (debug_regs [cap_regs]);
-    Printf.printf "cap_clk after to_arrays: %s\n%!" (debug_regs [cap_clocks]);
-    Printf.printf "look_cl after to_arrays: %s\n%!" (debug_regs [look_clocks]);
-    Printf.printf "quantss after to_arrays: %s\n%!\n----------------\n" (debug_regs [quant_clocks]); *)
+
     if Regs.name <> "ListRegs" then begin
       filter_capture r cap_regs cap_clocks look_clocks quant_clocks maxclock;
       (Array.copy cap_regs)::acc
@@ -812,20 +802,17 @@ let find_match_plus (c:code) (ast:regex) (plus_bc:code Array.t) (s:string) (o:or
 
 let build_oracle (cr:compiled_regex) (str:string): oracles =
   let maxlook = max_lookaround cr.main_ast in
-  let look_cnts = cr.look_bc |> Array.map size in
+  let look_cnts = Array.map size cr.look_bc in
   let os = create_oracles (String.length str) (look_cnts) in
   for lid = maxlook downto 1 do
     let bytecode = cr.look_bc.(lid) in
     let looktype = cr.look_types.(lid) in
     let direction = oracle_direction looktype in
     let lookcdn = cr.look_cdns.(lid) in
-    (* TODO: we could reuse capture, lookmem and quants instead of reallocating for each lookaround *)
     if !verbose then Printf.printf "%s\n" (print_code bytecode);
     if !verbose then Printf.printf "%s\n" (print_cdns lookcdn);
-    (* no need to call find_match_plus, we don't care about any capture groups *)
-    (* inside lookarounds in the oracle building phase *)
-    let cdn_tables =
-      Array.init (String.length str + 1) (fun i ->
+
+    let cdn_tables = Array.init (String.length str + 1) (fun i ->
         let initctx = cp_context i str direction in
         build_cdn lookcdn i os initctx direction)
     in
@@ -833,8 +820,7 @@ let build_oracle (cr:compiled_regex) (str:string): oracles =
       ignore(dfs bytecode str 0 i os.(lid) os direction cdn_tables);
     done;
   done;
-  Printf.printf "%s\n" (print_oracles os);
-  flush stdout;
+  Printf.printf "%s\n" (print_oracles os); flush stdout;
   os                             (* returning the modified oracle *)
 let set_shared_res (cell: cell) (shared_res: match_result) (clock:int) : bool = 
   if cell.reg <> -1 then begin
@@ -876,25 +862,27 @@ let rec dfs2 (o:oracle)(pos:int) (state:int) (shared_res:match_result) (oracle_r
   end
 
 (* what is get_cp time complexity? *)
-let rec update_regs_with_look (look_clq: (Regs.regs* Regs.regs* Regs.regs) Array.t ) (lid:int) (capture_l: Regs.regs list) (look_l: Regs.regs list) (quant_l: Regs.regs list)
+let rec merge_lookaround_regs (look_clq: (Regs.regs* Regs.regs* Regs.regs) Array.t ) (lid:int) (capture_l: Regs.regs list) (look_l: Regs.regs list) (quant_l: Regs.regs list)
         : Regs.regs list * Regs.regs list * Regs.regs list =
   match capture_l, look_l, quant_l with
   | [], [], [] -> ([], [], [])
   | capture :: capture_rest, look :: look_rest, quant :: quant_rest when Regs.get_cp look lid <> None->
+    
     let cp = Option.get (Regs.get_cp look lid) in
     let new_c, new_l, new_q = look_clq.(cp) in
     Regs.add_regs capture new_c;
     Regs.add_regs look new_l;
     Regs.add_regs quant new_q;
     let (capture_acc, look_acc, quant_acc) =
-      update_regs_with_look look_clq lid capture_rest look_rest quant_rest in
+      merge_lookaround_regs look_clq lid capture_rest look_rest quant_rest in
     (capture :: capture_acc, look :: look_acc, quant :: quant_acc)
 
   | capture :: capture_rest, look :: look_rest, quant :: quant_rest ->
     let (capture_acc, look_acc, quant_acc) =
-      update_regs_with_look look_clq lid capture_rest look_rest quant_rest in
+      merge_lookaround_regs look_clq lid capture_rest look_rest quant_rest in
     (capture :: capture_acc, look :: look_acc, quant :: quant_acc)
   | _ -> failwith "Lists must have the same length"
+
 (* returns the register array if there is a match *)
 (* also filters the return value for capture reset *)
 let build_capture (cr:compiled_regex) (str:string) (os:oracles): (int Array.t) list =
@@ -911,50 +899,46 @@ let build_capture (cr:compiled_regex) (str:string) (os:oracles): (int Array.t) l
     find_match_plus main_bytecode cr.main_ast cr.plus_bc str os Forward 0 capture look quant 0 main_cdn in
   match main_result with
   | None -> []
-  | Some thread ->
-     (* we have a match and want to rebuild capture groups in lookarounds*)
-    let capture_list =ref (Regs.divide thread.capture_regs) in
-    let look_list = ref (Regs.divide thread.look_regs) in
-    let quant_list = ref (Regs.divide thread.quant_regs) in
+  | Some t -> (* we have a match and want to rebuild capture groups in lookarounds*)
+    let capture_list =ref (Regs.divide t.capture_regs) in
+    let look_list = ref (Regs.divide t.look_regs) in
+    let quant_list = ref (Regs.divide t.quant_regs) in
     for lid=1 to max_look do
-      match cr.look_types.(lid) with
-      | Lookahead | Lookbehind ->
-      let oracle_res = create_oracle_res (String.length str) in
-      let cp_list = !look_list |> List.map (fun x -> Regs.get_cp x lid) in
-      init_oracle_res oracle_res cp_list (2*max_cap+2) (max_look+1) (max_quant+1);
+      if capture_type cr.look_types.(lid) then
+        let oracle_res = create_oracle_res (String.length str) in
+        let cp_list = List.map (fun x -> Regs.get_cp x lid) !look_list in
+        init_oracle_res oracle_res cp_list (2*max_cap+2) (max_look+1) (max_quant+1);
 
-      let n = String.length str in
-      let m = Array.length cr.look_bc.(lid) in
-      for i=0 to n do (* start dfs from accepting state *)
-        let shared_res = create_match_result (2*max_cap+2) (max_look+1) (max_quant+1) in
-        (* only check the accept which exit allowed is true *)
-        dfs2 os.(lid) i (2*m - 2) shared_res oracle_res ((n+1)*(m*2));
-      done;
+        let n = String.length str in
+        let m = Array.length cr.look_bc.(lid) in
+        for i=0 to n do (* start dfs from accepting state only check the one exit_allowed=true*)
+          let shared_res = create_match_result (2*max_cap+2) (max_look+1) (max_quant+1) in
+          dfs2 os.(lid) i (2*m - 2) shared_res oracle_res ((n+1)*(m*2));
+        done;
 
-      let look_clq = Array.make (Array.length oracle_res) (Regs.init_regs 0,Regs.init_regs 0,Regs.init_regs 0) in
-      for i = 0 to Array.length oracle_res - 1 do
-        let (cap_new, look_new, quant_new) = convert_to_regs (module Regs) oracle_res.(i) in
-        (* change construct_plus to return one and get one no need for lists here *)
-        let c, l, q = reconstruct_plus_groups_loop [cap_new] [look_new] [quant_new]
-          cr.look_ast.(lid) cr.plus_bc str os (oracle_direction cr.look_types.(lid)) in
-        look_clq.(i) <- (List.hd c,List.hd l,List.hd q);
-      done;
+        let look_clq_regs = Array.make (Array.length oracle_res) (Regs.init_regs 0,Regs.init_regs 0,Regs.init_regs 0) in
+        for i = 0 to Array.length oracle_res - 1 do
+          let (cap_new, look_new, quant_new) = convert_to_regs (module Regs) oracle_res.(i) in
+          (* Todo: No need for a loop here only a single match's cap, look, quant are passed *)
+          match reconstruct_plus_groups_loop [cap_new] [look_new] [quant_new]
+            cr.look_ast.(lid) cr.plus_bc str os (oracle_direction cr.look_types.(lid)) with
+              | c :: _, l :: _, q :: _ -> look_clq_regs.(i) <- (c, l, q)
+              | _ -> failwith "unexpected empty list from reconstruct_plus_groups_loop"
+        done;
 
-      let (new_capture_list, new_look_list, new_quant_list) =
-        update_regs_with_look look_clq lid !capture_list !look_list !quant_list in
+        let (new_capture_list, new_look_list, new_quant_list) =
+          merge_lookaround_regs look_clq_regs lid !capture_list !look_list !quant_list in
 
-      capture_list := new_capture_list;
-      look_list := new_look_list;
-      quant_list := new_quant_list;
-      
-      |_ -> ();
+        capture_list := new_capture_list;
+        look_list := new_look_list;
+        quant_list := new_quant_list;
     done;
     
-    thread.capture_regs <- Regs.combine !capture_list;
-    thread.look_regs <- Regs.combine !look_list;
-    thread.quant_regs <- Regs.combine !quant_list;
+    t.capture_regs <- Regs.combine !capture_list;
+    t.look_regs <- Regs.combine !look_list;
+    t.quant_regs <- Regs.combine !quant_list;
 
-    let match_capture = filter_reset cr.main_ast (thread.capture_regs) (thread.look_regs) (thread.quant_regs) (-1) in (* filtering old values *)
+    let match_capture = filter_reset cr.main_ast (t.capture_regs) (t.look_regs) (t.quant_regs) (-1) in (* filtering old values *)
     if !debug then Printf.printf "filtered regs: %s\n%!" (debug_regs match_capture);
     match_capture
 

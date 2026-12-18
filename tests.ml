@@ -23,7 +23,6 @@ end = struct
 
 (** * Manual Testing *)
 let my_tests () =
-  (* We can't reconstruct all pluses after building lookarounds because we won't know that the lookaround inside the quantifier was used until we reconstruct it*)
   (* Lookaround inside quantifier *)
   let raw18 = Raw_lookaround(Lookahead,Raw_quant(Plus,Raw_lookaround(Lookahead,Raw_capture(Raw_empty)))) in
   let str18 = "" in
@@ -108,11 +107,11 @@ let my_tests () =
 
   let raw = Raw_count({min=3;max=Some 5;greedy=true},Raw_alt(Raw_capture(Raw_anchor(WordBoundary)),Raw_capture(Raw_character(Char('a'))))) in
   let str = "a" in
-  ignore(CMP.compare_engines_all raw str)
+  ignore(CMP.compare_engines_all raw str);
 
-  (* let raw2 = Raw_lookaround(Lookbehind,Raw_capture(Raw_anchor(BeginInput)))in
-  let str2 = "" in
-  ignore(CMP.compare_engines_all raw2 str2); *)
+  let raw = Raw_lookaround(Lookbehind,Raw_capture(Raw_anchor(BeginInput)))in
+  let str = "" in
+  ignore(CMP.compare_engines_all raw str)
   
   
 (* let oracle_tests () =
